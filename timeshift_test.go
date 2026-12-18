@@ -38,8 +38,28 @@ func TestCollectTimeshiftFailsOnPersistentGap(t *testing.T) {
 	start := time.Now()
 	n := 0
 	_, err := collectTimeshiftSegments(context.Background(), start, start.Add(time.Minute), func(time.Time) ([]timedSegment, error) { n++; return nil, nil })
-	if err == nil || n != 8 {
+	if err == nil || n != 8 || !strings.Contains(err.Error(), "playlist_segments=0") {
 		t.Fatalf("err=%v calls=%d", err, n)
+	}
+}
+
+func TestDescribeTimeshiftGap(t *testing.T) {
+	cursor := time.Date(2026, 12, 17, 3, 52, 59, 0, location)
+	segments := []timedSegment{
+		{"before", cursor.Add(-10 * time.Second), 5 * time.Second},
+		{"covering", cursor.Add(-2 * time.Second), 5 * time.Second},
+		{"after", cursor.Add(20 * time.Millisecond), 5 * time.Second},
+	}
+	got := describeTimeshiftGap(cursor, segments)
+	for _, want := range []string{
+		"playlist_segments=3",
+		"before_end=2026-12-17T03:52:54+09:00",
+		"after_start=2026-12-17T03:52:59.02+09:00",
+		"covering_start=2026-12-17T03:52:57+09:00",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("diagnostics %q do not contain %q", got, want)
+		}
 	}
 }
 
