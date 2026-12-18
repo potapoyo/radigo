@@ -156,7 +156,8 @@ func collectTimeshiftSegments(ctx context.Context, start, end time.Time, fetch f
 				if err != nil {
 					return nil, fmt.Errorf("playlist retrieval failed at %s: %w", cursor.Format(time.RFC3339Nano), err)
 				}
-				return nil, fmt.Errorf("missing audio at %s after %d attempts", cursor.Format(time.RFC3339Nano), stalls)
+				return nil, fmt.Errorf("missing audio at %s after %d attempts (%s)",
+					cursor.Format(time.RFC3339Nano), stalls, describeTimeshiftGap(cursor, segments))
 			}
 			timer := time.NewTimer(time.Duration(stalls) * 100 * time.Millisecond)
 			select {
@@ -170,6 +171,37 @@ func collectTimeshiftSegments(ctx context.Context, start, end time.Time, fetch f
 		}
 	}
 	return result, nil
+}
+
+// describeTimeshiftGap shows the nearest playlist audio around a stalled cursor.
+// A segment covering the cursor can reveal a timing overlap that the strict
+// continuity check rejected; a later start shows the size of a real gap.
+func describeTimeshiftGap(cursor time.Time, segments []timedSegment) string {
+	var beforeEnd, afterStart, coveringStart time.Time
+	for _, segment := range segments {
+		if segment.Start.IsZero() || segment.Duration <= 0 {
+			continue
+		}
+		end := segment.Start.Add(segment.Duration)
+		if !end.After(cursor) && (beforeEnd.IsZero() || end.After(beforeEnd)) {
+			beforeEnd = end
+		}
+		if segment.Start.After(cursor) && (afterStart.IsZero() || segment.Start.Before(afterStart)) {
+			afterStart = segment.Start
+		}
+		if !segment.Start.After(cursor) && end.After(cursor) &&
+			(coveringStart.IsZero() || segment.Start.After(coveringStart)) {
+			coveringStart = segment.Start
+		}
+	}
+	format := func(t time.Time) string {
+		if t.IsZero() {
+			return "none"
+		}
+		return t.Format(time.RFC3339Nano)
+	}
+	return fmt.Sprintf("playlist_segments=%d, before_end=%s, after_start=%s, covering_start=%s",
+		len(segments), format(beforeEnd), format(afterStart), format(coveringStart))
 }
 
 // Keep HTTP errors, timing and relative URIs instead of discarding HLS metadata.
